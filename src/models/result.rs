@@ -5,6 +5,10 @@ use std::collections::HashMap;
 use serde::{Deserialize, Serialize};
 use sqlx::SqlitePool;
 
+/// 메일 한 통에 상태별로 남기는 기록 수의 상한.
+/// 통계는 메일 수(DISTINCT)로 세므로 넘는 기록을 버려도 숫자는 같다.
+const MAX_RESULTS_PER_STATUS: i64 = 20;
+
 /// Email delivery result (Bounce, Complaint, Delivery, Open, etc.)
 #[derive(Debug, Deserialize, Serialize)]
 pub struct EmailResult {
@@ -16,19 +20,26 @@ pub struct EmailResult {
 
 impl EmailResult {
     /// Saves the email result to the database.
+    ///
+    /// 없는 메일이거나 같은 메일·상태의 기록이 상한에 닿았으면 저장하지 않고 `id: None` 으로 돌려준다.
     pub async fn save(self, db_pool: &SqlitePool) -> Result<Self, sqlx::Error> {
-        let row: (i64,) = sqlx::query_as(
-            "INSERT INTO email_results (request_id, status, raw, created_at) VALUES (?, ?, ?, datetime('now')) RETURNING id",
+        let row: Option<(i64,)> = sqlx::query_as(
+            "INSERT INTO email_results (request_id, status, raw, created_at)
+             SELECT ?1, ?2, ?3, datetime('now')
+             WHERE EXISTS (SELECT 1 FROM email_requests WHERE id = ?1)
+               AND (SELECT COUNT(*) FROM email_results WHERE request_id = ?1 AND status = ?2) < ?4
+             RETURNING id",
         )
         .bind(self.request_id)
         .bind(&self.status)
         .bind(&self.raw)
-        .fetch_one(db_pool)
+        .bind(MAX_RESULTS_PER_STATUS)
+        .fetch_optional(db_pool)
         .await?;
 
         #[allow(clippy::cast_possible_truncation)]
         Ok(Self {
-            id: Some(row.0 as i32),
+            id: row.map(|(id,)| id as i32),
             ..self
         })
     }

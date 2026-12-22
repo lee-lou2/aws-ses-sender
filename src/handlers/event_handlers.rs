@@ -15,7 +15,8 @@ use crate::{
     state::AppState,
 };
 
-const MAX_BODY_SIZE: usize = 1024 * 1024; // 1MB
+const MAX_BODY_SIZE: usize = 256 * 1024; // SNS 메시지 최대 크기
+const MAX_RAW_CHARS: usize = 8 * 1024; // 원문은 앞부분만 남긴다
 
 /// 1x1 transparent PNG for email open tracking
 const TRACKING_PIXEL: &[u8] = &[
@@ -150,6 +151,14 @@ async fn process_ses_notification(
     let notification: SesNotification = serde_json::from_str(message)
         .map_err(|_| AppError::BadRequest("Non-SES notification".to_string()))?;
 
+    // SES 가 보내는 종류만 받는다(종류를 바꿔 가며 상한을 피하지 못하게).
+    if !matches!(
+        notification.event_type.as_str(),
+        "Bounce" | "Complaint" | "Delivery"
+    ) {
+        return Err(AppError::BadRequest("Unknown SES notification".to_string()));
+    }
+
     let ses_msg_id = notification
         .other_fields
         .get("mail")
@@ -172,7 +181,7 @@ async fn process_ses_notification(
         id: None,
         request_id,
         status: notification.event_type,
-        raw: Some(message.to_owned()),
+        raw: Some(message.chars().take(MAX_RAW_CHARS).collect()),
     };
 
     result.save(&state.db_pool).await?;

@@ -128,7 +128,7 @@ pub mod helpers {
     }
 
     pub fn get_api_key() -> String {
-        crate::config::get_environments().api_key.clone()
+        crate::config::APP_CONFIG.api_key.clone()
     }
 
     pub fn create_test_content() -> EmailContent {

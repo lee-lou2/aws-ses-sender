@@ -396,7 +396,7 @@ Content-Type: application/json
 |----------|:------:|-------------|
 | `/v1/events/open?request_id={id}` | GET | Open tracking (1x1 PNG) |
 | `/v1/events/counts/sent?hours=24` | GET | Get sent count |
-| `/v1/events/results` | POST | Receive SNS events |
+| `/v1/events/results` | POST | Receive SNS events (stores up to 20 records per status for each email, raw text up to 8,192 characters) |
 
 ### Topic API
 

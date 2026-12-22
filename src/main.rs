@@ -9,6 +9,8 @@ mod middlewares;
 mod models;
 mod services;
 mod state;
+#[cfg(test)]
+mod tests;
 
 // Note: Tests are now inline in each module (tests/ directory can be removed)
 

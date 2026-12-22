@@ -576,7 +576,7 @@ mod tests {
             .await
             .unwrap();
 
-        assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
+        assert_eq!(response.status(), StatusCode::NOT_FOUND);
     }
 
     #[tokio::test]
@@ -606,5 +606,91 @@ mod tests {
             row.get::<Option<String>, _>("raw"),
             Some(raw_data.to_string())
         );
+    }
+
+    /// 같은 메일로 기록이 쏟아져도 상태별 20건·원문 8,192자까지만 남고, 다른 상태·다른 메일은 그대로 저장된다.
+    #[tokio::test]
+    async fn test_event_records_are_capped_per_email() {
+        let db = setup_db().await;
+        let content_id = insert_default_content(&db).await;
+        for (id, msg) in [(1, "ses-msg-1"), (2, "ses-msg-2")] {
+            insert_request_with_id(&db, id, content_id, "topic", "test@test.com", 0, Some(msg))
+                .await;
+        }
+        let (tx, _) = tokio::sync::mpsc::channel(1);
+        let app = crate::app::app(AppState::new(db.clone(), tx));
+
+        let sns = |kind: &str, msg: &str, pad: usize| {
+            let ses = serde_json::json!({
+                "notificationType": kind, "mail": { "messageId": msg }, "pad": "가".repeat(pad)
+            });
+            Request::builder()
+                .uri("/v1/events/results")
+                .method("POST")
+                .header("x-amz-sns-message-type", "Notification")
+                .body(Body::from(
+                    serde_json::json!({ "MessageId": "sns", "Message": ses.to_string() })
+                        .to_string(),
+                ))
+                .unwrap()
+        };
+        let open = || {
+            Request::builder()
+                .uri("/v1/events/open?request_id=1")
+                .body(Body::empty())
+                .unwrap()
+        };
+
+        for _ in 0..25 {
+            let r = app
+                .clone()
+                .oneshot(sns("Delivery", "ses-msg-1", 0))
+                .await
+                .unwrap();
+            assert_eq!(r.status(), StatusCode::OK);
+            let r = app.clone().oneshot(open()).await.unwrap();
+            assert_eq!(r.status(), StatusCode::OK);
+        }
+        let r = app
+            .clone()
+            .oneshot(sns("Bounce", "ses-msg-1", 10_000))
+            .await
+            .unwrap();
+        assert_eq!(r.status(), StatusCode::OK);
+        let r = app
+            .clone()
+            .oneshot(sns("Delivery", "ses-msg-2", 0))
+            .await
+            .unwrap();
+        assert_eq!(r.status(), StatusCode::OK);
+        let r = app
+            .clone()
+            .oneshot(sns("Anything", "ses-msg-1", 0))
+            .await
+            .unwrap();
+        assert_eq!(r.status(), StatusCode::BAD_REQUEST);
+        let r = app
+            .oneshot(sns("Bounce", "ses-msg-1", 100_000))
+            .await
+            .unwrap();
+        assert_eq!(r.status(), StatusCode::BAD_REQUEST);
+
+        let rows: Vec<(i32, String, i64, Option<i64>)> = sqlx::query_as(
+            "SELECT request_id, status, COUNT(*), MAX(LENGTH(raw)) FROM email_results GROUP BY 1, 2 ORDER BY 1, 2",
+        )
+        .fetch_all(&db)
+        .await
+        .unwrap();
+        let counts: Vec<_> = rows.iter().map(|r| (r.0, r.1.as_str(), r.2)).collect();
+        assert_eq!(
+            counts,
+            [
+                (1, "Bounce", 1),
+                (1, "Delivery", 20),
+                (1, "Open", 20),
+                (2, "Delivery", 1)
+            ]
+        );
+        assert_eq!(rows[0].3, Some(8192));
     }
 }
