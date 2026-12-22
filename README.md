@@ -396,7 +396,7 @@ Content-Type: application/json
 |----------|:------:|------|
 | `/v1/events/open?request_id={id}` | GET | 오픈 트래킹 (1x1 PNG) |
 | `/v1/events/counts/sent?hours=24` | GET | 발송 건수 조회 |
-| `/v1/events/results` | POST | SNS 이벤트 수신 |
+| `/v1/events/results` | POST | SNS 이벤트 수신 (메일 한 통에 상태별 20건, 원문 8,192자까지 저장) |
 
 ### 토픽 API
 
